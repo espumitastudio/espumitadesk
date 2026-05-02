@@ -1,8 +1,9 @@
 import asyncio
 import websockets
 import json
+import os
+from http import HTTPStatus
 
-# Diccionario: código -> {host, viewers}
 sesiones = {}
 
 async def handler(websocket):
@@ -12,12 +13,10 @@ async def handler(websocket):
     codigo = datos.get("codigo")
 
     if rol == "host":
-        # El host se registra con su código
         sesiones[codigo] = {"host": websocket, "viewers": []}
-        print(f"[+] Host conectado con código: {codigo}")
+        print(f"[+] Host conectado: {codigo}")
         try:
             async for frame in websocket:
-                # Reenviar frame a todos los viewers conectados
                 if codigo in sesiones:
                     viewers = sesiones[codigo]["viewers"]
                     if viewers:
@@ -28,15 +27,13 @@ async def handler(websocket):
             print(f"[-] Host desconectado: {codigo}")
 
     elif rol == "viewer":
-        # El viewer se une a una sesión existente
         if codigo not in sesiones:
             await websocket.send(json.dumps({"error": "Código no encontrado"}))
             return
 
         sesiones[codigo]["viewers"].append(websocket)
-        print(f"[+] Viewer conectado a sesión: {codigo}")
+        print(f"[+] Viewer conectado: {codigo}")
 
-        # Notificar al host que hay un viewer
         host = sesiones[codigo]["host"]
         await host.send(json.dumps({"evento": "viewer_conectado"}))
 
@@ -45,13 +42,17 @@ async def handler(websocket):
         finally:
             if codigo in sesiones:
                 sesiones[codigo]["viewers"].remove(websocket)
-            print(f"[-] Viewer desconectado de sesión: {codigo}")
+            print(f"[-] Viewer desconectado: {codigo}")
+
+async def health_check(path, request_headers):
+    if request_headers.get("Upgrade", "").lower() != "websocket":
+        return HTTPStatus.OK, [("Content-Type", "text/plain")], b"EspumitaDesk OK\n"
 
 async def main():
-    print("Servidor relay iniciado en ws://localhost:8765")
-    print("Para acceso remoto, despliega esto en un servidor con IP pública")
-    async with websockets.serve(handler, "0.0.0.0", 8765):
-        await asyncio.Future()  # Corre indefinidamente
+    puerto = int(os.environ.get("PORT", 8765))
+    print(f"Servidor iniciado en puerto {puerto}")
+    async with websockets.serve(handler, "0.0.0.0", puerto, process_request=health_check):
+        await asyncio.Future()
 
 if __name__ == "__main__":
     asyncio.run(main())
