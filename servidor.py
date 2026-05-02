@@ -2,6 +2,7 @@ import asyncio
 import websockets
 import json
 import os
+from websockets.asyncio.server import serve
 
 sesiones = {}
 
@@ -10,7 +11,6 @@ sesiones = {}
 # -------------------------------
 async def handler(websocket):
     try:
-        # Timeout para evitar conexiones vacías
         mensaje_inicial = await asyncio.wait_for(websocket.recv(), timeout=5)
         datos = json.loads(mensaje_inicial)
 
@@ -54,7 +54,6 @@ async def handler(websocket):
             sesiones[codigo]["viewers"].append(websocket)
             print(f"[+] Viewer conectado a {codigo}")
 
-            # Avisar al host
             try:
                 await sesiones[codigo]["host"].send(
                     json.dumps({"evento": "viewer_conectado"})
@@ -78,15 +77,22 @@ async def handler(websocket):
 
 
 # -------------------------------
-# Health check HTTP (Render)
+# Health check compatible nuevo websockets
 # -------------------------------
-async def health_check(path, request_headers):
-    if request_headers.get("upgrade", "").lower() != "websocket":
-        return (200, [], b"OK")
+async def health_check(connection, request):
+    try:
+        headers = request.headers
+
+        if headers.get("Upgrade", "").lower() != "websocket":
+            return connection.respond(200, "OK\n")
+
+    except Exception as e:
+        print(f"Health check ignorado: {e}")
+        return connection.respond(200, "OK\n")
 
 
 # -------------------------------
-# Wrapper seguro (evita crasheos)
+# Wrapper seguro
 # -------------------------------
 async def safe_handler(websocket):
     try:
@@ -102,13 +108,13 @@ async def main():
     puerto = int(os.environ.get("PORT", 8765))
     print(f"🚀 Servidor corriendo en puerto {puerto}")
 
-    async with websockets.serve(
+    async with serve(
         safe_handler,
         "0.0.0.0",
         puerto,
         process_request=health_check
     ):
-        await asyncio.Future()  # run forever
+        await asyncio.Future()
 
 
 if __name__ == "__main__":
